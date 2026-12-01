@@ -66,7 +66,6 @@ class Events(commands.Cog):
             logger.error (f"Произошла неизвестная ошибка - Команда: {ctx.command}, сообщение: {ctx.message.content}, пользователь: {ctx.author}, канал: {ctx.channel}")
             await ctx.send("Произошла неизвестная ошибка.")
 
-
     @commands.Cog.listener()
     async def on_app_command_error(self, interaction: discord.Interaction, error):
         if isinstance(error, discord.app_commands.CommandNotFound):

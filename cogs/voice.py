@@ -26,25 +26,34 @@ class Backend(Enum):
 
 def get_device() -> Backend:
     if platform.system() == "Darwin":
-        logger.debug("WHISPER_MACOS: Using whisper.cpp")
+        sr_logger.debug("WHISPER_MACOS: Using whisper.cpp")
         return Backend.MACOS
     elif torch.cuda.is_available():
-        logger.debug ("WHISPER_CUDA: CUDA is availible. Using OpenAI WhisperAI")
+        sr_logger.debug ("WHISPER_CUDA: CUDA is availible. Using OpenAI Whisper on GPU")
         return Backend.CUDA
     else:
-        logger.debug("WHISPER_CPU: Using OpenAI WhisperAI on CPU")
+        sr_logger.debug("WHISPER_CPU: Using OpenAI Whisper on CPU")
         return Backend.CPU
     
 class Voice(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.voice_client = None
+        self.voice_sink = None
         self.transcripts = deque (maxlen=5)
         self.loop = asyncio.get_running_loop()
         self.device = get_device()
+        self.status_message = None
+        self.voice_channel_id = None
+
+        self._reconnecting = False
+        self._voice_lock = asyncio.Lock()
+        self._voice_disconnect_event = asyncio.Event()
+        self._closing = False
         
-        self.stt_executor = ThreadPoolExecutor(max_workers=os.cpu_count()/2) #Thread Pool for STT tasks
+        self.stt_executor = ThreadPoolExecutor(max_workers=1) #Thread Pool for STT tasks
         self.tts_executor = ThreadPoolExecutor(max_workers=1) #Thread Pool for TTS tasks
+        self.tts_lock = asyncio.Lock()
         self.STT = None
         self.TTS = None
         self.STT_decode_options: dict[str, Any] = {"language": "ru", "task": "transcribe", "fp16": False}
@@ -83,13 +92,6 @@ class Voice(commands.Cog):
             _initialize_TTS
         )
 
-    def _speech_tracing(self) -> str:
-        content = ["### Трассировка реплик: "]
-        for t in self.transcripts:
-            content.append(f"> 👤 *{t['user']}:* ```- {t['text']}```")
-        joined_content = "\n".join(content)
-        return joined_content
-
     def _whisper_process_callback (self, _recognizer, audio, user):
             coro = self._async_whisper_process_callback(_recognizer, audio, user)
             future = asyncio.run_coroutine_threadsafe(coro, self.loop)
@@ -100,15 +102,12 @@ class Voice(commands.Cog):
             return None
     
     async def _async_whisper_process_callback(self, _recognizer, audio, user):
+
         raw_data = audio.get_raw_data()
         duration = len(raw_data) / (audio.sample_rate * audio.sample_width)
 
         if duration < 0.25:
-            sr_logger.debug(
-                "Ignoring short audio: %.2fs (%d bytes)",
-                duration,
-                len(raw_data)
-            )
+           #sr_logger.debug("Ignoring short audio: %.2fs (%d bytes)", duration, len(raw_data))
             return None
         result = None
         start_time = time.time()
@@ -116,10 +115,9 @@ class Voice(commands.Cog):
             temp_audio.write(audio.get_wav_data())
             temp_audio.flush()
             temp_path = temp_audio.name
-
         
         try:
-            whisper_processor.pad_wav_to_min_duration(temp_path, 1.5)
+            whisper_processor.pad_wav_to_min_duration(temp_path, 1.2)
             if self.device == Backend.MACOS:
                 result = await self.loop.run_in_executor (
                     self.stt_executor,
@@ -162,189 +160,449 @@ class Voice(commands.Cog):
         return result
             #print(result["segments"])   
 
-    async def _response (self, text=str):
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            temp_path = tmp.name
+    async def _speak(self, text: str) -> bool:
+
+        if not self.voice_client or not self.voice_client.is_connected():
+            logger.warning("Unable to play audio: bot isn't connected to the voice channel.")
+            return False
+        
+        async with self.tts_lock:
+            temp_path = None
+
             try:
-                try:
-                    await self.loop.run_in_executor(self.tts_executor, self.TTS.proccess_TTS, text, temp_path)
-                    audio = discord.FFmpegPCMAudio(temp_path)
-                    if self.voice_client.is_playing():
-                        await asyncio.sleep(0.5)
-                    self.voice_client.play(audio)
-                except Exception as e:
-                    sr_logger.error(f"TTS ошибка: {e}")
-                    return
-                sr_logger.info(f"🤖 Бот произнес фразу '{text}' в голосовом канале {self.voice_client.channel}")
-                print (f"🤖 Бот произнес фразу '{text}' в голосовом канале {self.voice_client.channel}")
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir=TEMP_DIR) as tmp:
+                    temp_path = tmp.name
+
+                await self.loop.run_in_executor(
+                    self.tts_executor,
+                    self.TTS.proccess_TTS,
+                    text,
+                    temp_path)
+
+                audio = discord.FFmpegPCMAudio(temp_path)
+                self.voice_client.play(audio)
+
+                sr_logger.info(f"Бот произнес фразу '{text}' "f"в голосовом канале {self.voice_client.channel}")
+                print(f"🤖 Бот произнес фразу '{text}' "f"в голосовом канале {self.voice_client.channel}")
+
+                #Ждём окончания воспроизведения
                 while self.voice_client.is_playing():
-                    await asyncio.sleep(0.5)
+                    await asyncio.sleep(0.1)
+                return True
+
+            except Exception as e:
+                sr_logger.error(f"TTS error: {e}")
+                return False
+
             finally:
-                if os.path.exists(temp_path):
+                if temp_path and os.path.exists(temp_path):
                     os.remove(temp_path)
 
-    ### Тестовая функция для воспроизведения речи в голосовом канале
+    def _speech_tracing(self) -> str:
+        content = ["### Трассировка реплик: "]
 
-    async def _speak(self, text: str):
-        if not self.voice_client or not self.voice_client.is_connected():
-            sr_logger.warning("Невозможно воспроизвести речь: бот не подключен к голосовому каналу.")
+        for t in self.transcripts:
+            content.append(f"> 👤 *{t['user']}:* ```- {t['text']}```")
+
+        return "\n".join(content)
+
+    async def _update_status_message(self):
+        if not self.status_message:
             return
 
-        temp_path = None
+        try:
+            await self.status_message.edit(
+                content=self._speech_tracing()
+            )
+        except discord.NotFound:
+            self.status_message = None
+        except discord.HTTPException as e:
+            logger.warning(f"Failed to update status_message: {e}")
+
+    async def _delete_status_message(self):
+        if not self.status_message:
+            return
+        try:
+            await self.status_message.delete()
+        except discord.NotFound:
+            pass
+        except discord.HTTPException as e:
+            logger.warning(
+                f"Failed to delete status_message: {e}"
+            )
+        finally:
+            self.status_message = None
+
+    async def _voice_rec_callback (self, user: discord.User, text: str):
+        sr_logger.info (f"🗣 Пользователь {user} ({user.id}) произнес '{text}' ")
+        self.transcripts.append ({"user":user.display_name, "text": text})
+        print(f"🗣 {user.display_name}({user.id}): {text}")
+        await self._update_status_message()
+
+        normalized_text = text.lower().strip()
+        if normalized_text == "привет!":
+            await self._speak("Привет!")
+        elif normalized_text == "как твои дела?":
+            await self._speak("У меня всё отлично!")
+        elif normalized_text == "ты меня слышишь?":
+            await self._speak("Я тебя слышу, человек.")
+        elif normalized_text == "да!":
+            await self._speak("Ты сказал да.")
+        elif normalized_text == "нет.":
+            await self._speak("Ты сказал нет.")
+        elif normalized_text == "один":
+            await self._speak("Ты сказал один.")
+
+    def _create_voice_sink (self) -> SpeechRecognitionSink:
+        return SpeechRecognitionSink(process_cb=self._whisper_process_callback, 
+                                                                    default_recognizer='whisper',
+                                                                    phrase_time_limit=5,
+                                                                    text_cb=lambda user, 
+                                                                    text: asyncio.run_coroutine_threadsafe(
+                                                                                        self._voice_rec_callback(user, text), self.loop),
+                                                                    ignore_silence_packets=True)
+
+    async def _connect(self, channel: discord.VoiceChannel):
+        connect_started = time.monotonic()
+
+        self.voice_client = await channel.connect(
+            cls=voice_recv.VoiceRecvClient,
+            reconnect=False
+        )
+
+        logger.debug(
+            "New voice connection established in %.2fs",
+            time.monotonic() - connect_started
+        )
+
+        self.voice_sink = self._create_voice_sink()
+        self.voice_client.listen(self.voice_sink)
+
+        self.voice_channel_id = channel.id
+
+        logger.info("Voice connection established in channel %s.", channel)
+
+    async def _disconnect(self, vc: voice_recv.VoiceRecvClient):
+        try:
+            vc.stop_listening()
+        except Exception:
+            logger.exception("Failed to stop listening on voice client.")
+
+        disconnect_started = time.monotonic()
+
+        logger.debug("Starting voice client disconnect.")
+
+        await vc.disconnect(force=True)
+
+        logger.debug(
+            "Voice client disconnect completed in %.2fs",
+            time.monotonic() - disconnect_started
+        )
+
+        self.voice_client = None
+        self.voice_sink = None
+
+    async def _wait_for_voice_disconnect(self):
+        event_wait_started = time.monotonic()
 
         try:
-            with tempfile.NamedTemporaryFile(
-                suffix=".wav",
-                delete=False,
-                dir=TEMP_DIR
-            ) as tmp:
-                temp_path = tmp.name
-
-            # Генерация TTS
-            await self.loop.run_in_executor(
-                self.tts_executor,
-                self.TTS.proccess_TTS,
-                text,
-                temp_path
+            await asyncio.wait_for(
+                self._voice_disconnect_event.wait(),
+                timeout=10.0
             )
 
-            # Если бот уже что-то говорит — останавливаем
-            if self.voice_client.is_playing():
-                self.voice_client.stop()
-
-            audio = discord.FFmpegPCMAudio(temp_path)
-            self.voice_client.play(audio)
-
-            sr_logger.info(
-                f"Бот произнес фразу '{text}' "
-                f"в голосовом канале {self.voice_client.channel}"
+            logger.debug(
+                "Voice disconnect event received after %.2fs",
+                time.monotonic() - event_wait_started
             )
 
-            print(
-                f"🤖 Бот произнес фразу '{text}' "
-                f"в голосовом канале {self.voice_client.channel}"
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Timed out waiting for voice disconnect event after %.2fs",
+                time.monotonic() - event_wait_started
+            )
+    
+    async def _reconnect(self, channel: discord.VoiceChannel) -> bool:
+        self._reconnecting = True
+        self._voice_disconnect_event.clear()
+
+        guild = channel.guild
+        old_vc = guild.voice_client or self.voice_client
+
+        voice_state = guild.me.voice if guild.me else None
+        was_in_channel = bool(voice_state and voice_state.channel)
+
+        try:
+            if old_vc:
+                await self._disconnect(old_vc)
+
+            elif was_in_channel:
+                await guild.change_voice_state(channel=None)
+
+            if was_in_channel:
+                await self._wait_for_voice_disconnect()
+
+            voice_state = guild.me.voice if guild.me else None
+
+            if guild.voice_client or (voice_state and voice_state.channel):
+                raise RuntimeError("Old voice connection is still active.")
+
+            await self._connect(channel)
+
+            logger.info(
+                "Voice connection restored to channel %s.",
+                channel
             )
 
-            # Ждём окончания воспроизведения
-            while self.voice_client.is_playing():
-                await asyncio.sleep(0.1)
+            return True
 
-        except Exception as e:
-            sr_logger.error(f"TTS error: {e}")
+        except Exception:
+            logger.exception(
+                "Failed to restore voice connection to channel %s.",
+                channel
+            )
+            return False
 
         finally:
-            if temp_path and os.path.exists(temp_path):
-                os.remove(temp_path)
+            self._reconnecting = False
+        
+    async def _ensure_connection(self, channel: discord.VoiceChannel) -> bool:
 
-    ####
+        if self._closing:
+            return False
+        
+        vc = channel.guild.voice_client
 
+        try:
+            if vc is None:
+                voice_state = channel.guild.me.voice
+
+                if self.voice_client or (voice_state and voice_state.channel):
+                    return await self._reconnect(channel)
+
+                await self._connect(channel)
+                return True
+
+            if not vc.is_connected():
+                return await self._reconnect(channel)
+
+            self.voice_client = vc
+
+            if vc.channel != channel:
+                await vc.move_to(channel)
+
+                logger.info("Moved voice client to channel %s.",channel)
+
+            self.voice_channel_id = channel.id
+
+            return True
+
+        except asyncio.TimeoutError:
+            logger.exception(
+                "Voice connection to channel %s timed out",
+                channel
+            )
+            return False
+
+        except Exception:
+            logger.exception(
+                "Failed to ensure voice connection to channel %s.",
+                channel
+            )
+            return False
+    
     @discord.app_commands.command(name="join", description="Подключить бота к голосовому каналу")
-    @discord.app_commands.describe(channel="Выберите голосовой канал", listen="Включение/выключение системы распознавания речи")
-    async def join(self, interaction: discord.Interaction, channel: discord.VoiceChannel, listen: bool = False):
-            
-        await interaction.response.send_message(f"Начинаю запись и анализ аудиоданных в канале {channel.name}", ephemeral=True)
-        if interaction.guild.voice_client:
-            await interaction.guild.voice_client.disconnect()
+    @discord.app_commands.describe(channel="Выберите голосовой канал")
+    async def join(self, interaction: discord.Interaction, channel: discord.VoiceChannel):
+        await interaction.response.defer(ephemeral=True)
 
-        async def _voice_rec_callback (user: discord.User, text: str):
-            sr_logger.info (f"🗣 Пользователь {user} ({user.id}) произнес '{text}' ")
-            self.transcripts.append ({"user":user.display_name, "text": text})
-            print(f"🗣 {user.display_name}({user.id}): {text}")
-            await interaction.edit_original_response(content=self._speech_tracing())
+        if self._voice_lock.locked():
+            await interaction.followup.send("Голосовая подсистема занята. Повторите команду позже.", ephemeral=True)
+            return
 
-            #### Тестовый фрагмент для проверки распознавания ключевых слов и генерации ответа через TTS
+        async with self._voice_lock:
+            success = await self._ensure_connection(channel)
 
-            normalized_text = text.lower().strip()
+            if not success:
+                await interaction.followup.send("Не удалось подключиться к голосовому каналу.", ephemeral=True)
+                return
 
-            if normalized_text == "привет!":
-                await self._speak("Привет!")
+            await self._delete_status_message()
 
-            elif normalized_text == "как твои дела?":
-                await self._speak("У меня всё отлично!")
+            self.status_message = await interaction.channel.send("### Трассировка реплик:", silent=True)
 
-            elif normalized_text == "да!":
-                await self._speak("Ты сказал да.")
+        await interaction.followup.send(f"Подключился к голосовому каналу {channel.name}.", ephemeral=True)
 
-            elif normalized_text == "нет.":
-                await self._speak("Ты сказал нет.")
-            ###
-
-
-        """            r.pause_threshold = 2.0
-            r.phrase_threshold = 0.1
-            r.non_speaking_duration = 0.3
-            r.energy_threshold = 300
-            r.dynamic_energy_threshold = True"""
-        voice_sink = SpeechRecognitionSink(process_cb=self._whisper_process_callback, 
-                                                            default_recognizer='whisper',
-                                                            phrase_time_limit=11,
-                                                            text_cb=lambda user, text: asyncio.run_coroutine_threadsafe(
-                                                                                _voice_rec_callback(user, text), self.loop),
-                                                            ignore_silence_packets=True)
-
-        self.voice_client = await channel.connect(cls=voice_recv.VoiceRecvClient)
-
-        sr_logger.debug (f"Система распознавания голоса: {listen}")
-        if listen:
-            self.voice_client.listen(voice_sink)
-
-
-    @discord.app_commands.command(name="leave", description="Отключить бота от голосового канала")
+    @discord.app_commands.command(name="leave",description="Отключить бота от голосового канала")
     async def leave(self, interaction: discord.Interaction):
-        vc = self.voice_client or interaction.guild.voice_client
-        if vc:
-            #self.voice_client.stop_listening()
-            await vc.disconnect()
-            await interaction.response.send_message("Отключился от голосового канала.", ephemeral=True)
-        else:
-            await interaction.response.send_message("Бот не подключен к голосовому каналу.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True)
+
+        async with self._voice_lock:
+
+            if self._closing:
+                await interaction.followup.send("Голосовой модуль завершает работу.", ephemeral=True)
+                return
+
+            vc = interaction.guild.voice_client or self.voice_client
+
+            self.voice_channel_id = None
+
+            try:
+                if vc:
+                    await self._disconnect(vc)
+                else:
+                    voice_state = interaction.guild.me.voice
+
+                    if voice_state and voice_state.channel:
+                        await interaction.guild.change_voice_state(channel=None)
+
+                await self._delete_status_message()
+
+                self.voice_client = None
+                self.voice_sink = None
+
+            except Exception:
+                logger.exception("Failed to disconnect voice client.")
+
+                await interaction.followup.send("Не удалось отключиться от голосового канала.", ephemeral=True)
+                return
+
+        await interaction.followup.send("Бот отключён от голосового канала.", ephemeral=True)
 
     @discord.app_commands.command(name="say", description="Позволяет произнести введенную фразу в голосовом канале.")
     @discord.app_commands.describe(text="Введите текст, который бот должен озвучить")
     async def say(self, interaction: discord.Interaction, text: str):
-        #if not self.voice_client:
-            #await interaction.response.send_message("Бот должен быть подключен к голосовому каналу.", ephemeral=True)
-            #return
+
         await interaction.response.defer(ephemeral=True, thinking=True)
-        if not self.voice_client:
-            voice_state = interaction.user.voice
-            if not voice_state or not voice_state.channel:
-                await interaction.response.send_message("❗ Вы не находитесь в голосовом канале!", ephemeral=True)
+
+        if self._voice_lock.locked():
+            await interaction.followup.send("Голосовая подсистема занята. Повторите команду позже.", ephemeral=True)
+            return
+
+        voice_state = interaction.user.voice
+
+        if not voice_state or not voice_state.channel:
+            await interaction.followup.send("❗ Вы не находитесь в голосовом канале!", ephemeral=True)
+            return
+
+        async with self._voice_lock:
+            connected = await self._ensure_connection(voice_state.channel)
+
+        if not connected:
+            await interaction.followup.send("Не удалось подключиться к голосовому каналу.", ephemeral=True)
+            return
+
+        success = await self._speak(text)
+
+        if success:
+            await interaction.followup.send(f"Я сказал: `{text}`", ephemeral=True)
+        else:
+            await interaction.followup.send("Не удалось воспроизвести речь.", ephemeral=True)
+
+    @commands.Cog.listener()
+    async def on_resumed(self):
+        logger.info("Discord session resumed.")
+
+        async with self._voice_lock:
+
+            if self._closing:
+                return 
+
+            if self.voice_channel_id is None:
                 return
-            voice_channel = voice_state.channel
-            self.voice_client = interaction.guild.voice_client
-            if not self.voice_client or not self.voice_client.is_connected():
-                self.voice_client = await voice_channel.connect()
-            elif self.voice_client.channel != voice_channel:
-                await self.voice_client.move_to(voice_channel)
 
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            temp_path = tmp.name
-            try:
-                try:
-                    await self.loop.run_in_executor(self.tts_executor, self.TTS.proccess_TTS, text, temp_path)
-                    audio = discord.FFmpegPCMAudio(temp_path)
-                    if self.voice_client.is_playing():
-                        self.voice_client.stop()
-                    self.voice_client.play(audio)
-                except Exception as e:
-                    await interaction.followup.send("Ошибка при генерации или воспроизведении аудио.", ephemeral=True)
-                    sr_logger.error(f"TTS error: {e}")
-                    return
-                await interaction.followup.send(f"Я сказал: `{text}`", ephemeral=True)
-                sr_logger.info(f"Бот произнес фразу '{text}' в голосовом канале {self.voice_client.channel} по запросу пользователя {interaction.user.display_name}")
-                print (f"🤖 Бот произнес фразу '{text}' в голосовом канале {self.voice_client.channel} по запросу пользователя {interaction.user.display_name}")
-                while self.voice_client.is_playing():
-                    await asyncio.sleep(0.5)
-            finally:
-                if os.path.exists(temp_path):
-                    os.remove(temp_path)
+            channel = self.bot.get_channel(self.voice_channel_id)
 
+            if not isinstance(channel, discord.VoiceChannel):
+                logger.error(f"Failed to restore voice connection: channel {self.voice_channel_id} not found.")
+                return
+
+            await self._reconnect(channel)
+
+    @commands.Cog.listener()
+    async def on_voice_state_update(self,
+                                    member: discord.Member,
+                                    before: discord.VoiceState,
+                                    after: discord.VoiceState
+                                    ):
+
+        if member.id != self.bot.user.id:
+            return
+
+        if before.channel == after.channel:
+            return
+        
+        self.voice_channel_id = after.channel.id if after.channel else None
+
+        logger.info("BOT VOICE STATE: %s -> %s", before.channel, after.channel)
+
+        if after.channel is None:
+
+            if self._reconnecting:
+                self._voice_disconnect_event.set()
+
+                logger.debug("Voice disconnection confirmed during reconnect.")
+                return
+
+            self.voice_client = None
+            self.voice_sink = None
+
+            await self._delete_status_message()
+
+        vc = member.guild.voice_client
+        logger.debug("VOICE CLIENT: %r | connected=%s | channel=%s",
+                    vc,
+                    vc.is_connected() if vc else None,
+                    vc.channel if vc else None
+                    )
+        logger.debug("VOICE SINK: %r", self.voice_sink)
+            
+
+    async def cog_load(self):
+        await self._init_TTS()
+        await self._init_STT()
+
+    async def cog_unload(self):
+
+        self._closing = True
+        logger.debug("Unloading voice cog.")
+
+        try:
+            async with self._voice_lock:
+
+                vc = self.voice_client
+
+                if vc:
+                        vc = vc.guild.voice_client or vc
+                elif self.voice_channel_id is not None:
+                    channel = self.bot.get_channel(self.voice_channel_id)
+
+                    if isinstance(channel, discord.VoiceChannel):
+                        vc = channel.guild.voice_client
+
+                self.voice_channel_id = None
+
+                if vc:
+                    try: 
+                        await self._disconnect(vc)
+
+                    except Exception:
+                        logger.exception("Failed to disconnect voice client during cog unload.")
+
+                await self._delete_status_message()
+        finally:
+
+            self.voice_client = None
+            self.voice_sink = None
+            self.voice_channel_id = None
+
+            self.stt_executor.shutdown(wait=False, cancel_futures=True)
+            self.tts_executor.shutdown(wait=False, cancel_futures=True)
+
+            logger.debug("Voice cog unloaded.")
 
 async def setup(bot: commands.Bot):
-    cog = Voice(bot)
-    await bot.add_cog(cog)
+    await bot.add_cog(Voice(bot))
+    
+    sr_logger.info ("STT и TTS модели инициализированы.")
     logger.info ("Голосовой модуль загружен.")
-    await cog._init_TTS()
-    await cog._init_STT()
-    logger.info ("STT и TTS модели инициализированы.")
