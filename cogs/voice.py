@@ -1,23 +1,28 @@
 import discord
-from discord.ext import commands
 import whisper
-from discord.ext import voice_recv
-from discord.ext.voice_recv.extras.speechrecognition import SpeechRecognitionSink
-from logger import logger, sr_logger
-from globals import WHISPER_MODELS_DIRECTORY, TTS_MODEL_DIR, TTS_CONFIG_PATH, TTS_LATENTS_PATH, TEMP_DIR
-import os
-import tempfile
-from collections import deque
 import asyncio
 import torch
-from enum import Enum, auto
+import os
+import tempfile
 import platform
 import whisper_processor
 import time
-from concurrent.futures import ThreadPoolExecutor
-from tts_processor import TTS_Processor
-from typing import Any
+import aiohttp
 import re
+
+from discord.ext import commands
+from discord.ext import voice_recv
+from discord.ext.voice_recv.extras.speechrecognition import SpeechRecognitionSink
+
+from collections import deque
+from enum import Enum, auto
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+from logger import logger, sr_logger
+from globals import WHISPER_MODELS_DIRECTORY, TTS_MODEL_DIR, TTS_CONFIG_PATH, TTS_LATENTS_PATH, TEMP_DIR
+from tts_processor import TTS_Processor
+
 
 class Backend(Enum):
     MACOS = auto()
@@ -57,6 +62,8 @@ class Voice(commands.Cog):
         self.STT = None
         self.TTS = None
         self.STT_decode_options: dict[str, Any] = {"language": "ru", "task": "transcribe", "fp16": False}
+        self._stt_generation = 0
+        self._stt_tasks: set[asyncio.Task] = set()
         #beam_size=3
 
     async def _init_STT(self):
@@ -92,16 +99,33 @@ class Voice(commands.Cog):
             _initialize_TTS
         )
 
-    def _whisper_process_callback (self, _recognizer, audio, user):
-            coro = self._async_whisper_process_callback(_recognizer, audio, user)
-            future = asyncio.run_coroutine_threadsafe(coro, self.loop)
-            try:
-                return future.result()
-            except Exception as e:
-                sr_logger.error(f"Whisper_process_callback error: {e}")
+    def _stt_session_valid(self, generation: int) -> bool:
+                return (
+                    not self._closing
+                    and not self._reconnecting
+                    and generation == self._stt_generation
+                    and self.voice_sink is not None
+                )
+
+    def _whisper_process_callback (self, _recognizer, audio, generation: int):
+
+        if not self._stt_session_valid(generation):
             return None
+        try: 
+            coro = self._async_whisper_process_callback(_recognizer, audio)
+            future = asyncio.run_coroutine_threadsafe(coro, self.loop)
+            result = future.result()
+
+            if not self._stt_session_valid(generation):
+                return None
+
+            return result
+        
+        except Exception as e:
+            sr_logger.error(f"Whisper process callback failed: {e}")
+        return None
     
-    async def _async_whisper_process_callback(self, _recognizer, audio, user):
+    async def _async_whisper_process_callback(self, _recognizer, audio):
 
         raw_data = audio.get_raw_data()
         duration = len(raw_data) / (audio.sample_rate * audio.sample_width)
@@ -138,6 +162,7 @@ class Voice(commands.Cog):
                     self.stt_executor,
                     transcribe)
                 result = result["text"]
+
         except Exception as e:
             sr_logger.error (f"STT Error: {e}")
             return None
@@ -160,43 +185,122 @@ class Voice(commands.Cog):
         return result
             #print(result["segments"])   
 
-    async def _speak(self, text: str) -> bool:
+    async def _synthesize(self, text: str, output_path: str) -> None:
+         await self.loop.run_in_executor(
+                            self.tts_executor,
+                            self.TTS.proccess_TTS,
+                            text,
+                            output_path
+                            )
 
-        if not self.voice_client or not self.voice_client.is_connected():
-            logger.warning("Unable to play audio: bot isn't connected to the voice channel.")
-            return False
-        
+    async def _play_audio(self, vc: voice_recv.VoiceRecvClient, audio_path: str) -> None:
+
+        finished = self.loop.create_future()
+
+        def on_finished(error: Exception | None) -> None:
+
+            def complete() -> None:
+                if finished.done():
+                    return
+
+                if error is not None:
+                    finished.set_exception(error)
+                else:
+                    finished.set_result(None)
+
+            try:
+                self.loop.call_soon_threadsafe(complete)
+            except RuntimeError:
+                logger.debug("Event loop is unavailable during audio cleanup.")
+
+        audio = discord.FFmpegPCMAudio(audio_path)
+
+        try:
+            vc.play(audio, after=on_finished)
+
+        except Exception:
+            audio.cleanup()
+            raise
+
+        try:
+            await finished
+
+        except asyncio.CancelledError:
+            vc.stop_playing()
+            raise   
+
+    async def _speak(self, text: str, *, stt_generation: int | None = None) -> bool:
+
         async with self.tts_lock:
             temp_path = None
+
+            if self._closing:
+                return False
+
+            if (
+                stt_generation is not None 
+                and not self._stt_session_valid(stt_generation)
+            ):
+                return False
+
+            vc = self.voice_client
+
+            if not vc or not vc.is_connected() or not vc.channel:
+                logger.warning("Voice connection is unavailable.")
+                return False
+
+            channel_id = vc.channel.id
+            temp_path = None
+
+            def connection_unchanged() -> bool:
+                return (
+                    not self._closing
+                    and self.voice_client is vc
+                    and vc.is_connected()
+                    and vc.channel is not None
+                    and vc.channel.id == channel_id
+                    and (
+                        stt_generation is None
+                        or self._stt_session_valid(stt_generation)
+                    )
+                )
 
             try:
                 with tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir=TEMP_DIR) as tmp:
                     temp_path = tmp.name
 
-                await self.loop.run_in_executor(
-                    self.tts_executor,
-                    self.TTS.proccess_TTS,
-                    text,
-                    temp_path)
+                await self._synthesize(text, temp_path)
 
-                audio = discord.FFmpegPCMAudio(temp_path)
-                self.voice_client.play(audio)
+                if not connection_unchanged():
+                    logger.warning("Voice connection changed during speech synthesis.")
+                    return False
 
-                sr_logger.info(f"Бот произнес фразу '{text}' "f"в голосовом канале {self.voice_client.channel}")
-                print(f"🤖 Бот произнес фразу '{text}' "f"в голосовом канале {self.voice_client.channel}")
+                await self._play_audio(vc, temp_path)
 
-                #Ждём окончания воспроизведения
-                while self.voice_client.is_playing():
-                    await asyncio.sleep(0.1)
+                if not connection_unchanged():
+                    logger.warning("Voice connection changed during playback.")
+                    return False
+
+                sr_logger.info(f"Бот произнес фразу '{text}' "f"в голосовом канале {vc.channel}")
+                print(f"🤖 Бот произнес фразу '{text}' "f"в голосовом канале {vc.channel}")
+
                 return True
+
+            except asyncio.CancelledError:
+                raise
 
             except Exception as e:
                 sr_logger.error(f"TTS error: {e}")
                 return False
 
             finally:
-                if temp_path and os.path.exists(temp_path):
-                    os.remove(temp_path)
+                if temp_path:
+                    try:
+                        os.remove(temp_path)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        sr_logger.exception("Failed to remove temporary audio file.")
 
     def _speech_tracing(self) -> str:
         content = ["### Трассировка реплик: "]
@@ -226,41 +330,103 @@ class Voice(commands.Cog):
             await self.status_message.delete()
         except discord.NotFound:
             pass
-        except discord.HTTPException as e:
-            logger.warning(
-                f"Failed to delete status_message: {e}"
-            )
+        except (discord.HTTPException, aiohttp.ClientError) as e:
+            logger.warning(f"Failed to delete status_message: {e}")
         finally:
             self.status_message = None
 
-    async def _voice_rec_callback (self, user: discord.User, text: str):
+    def _submit_recognized_text(
+        self,
+        user: discord.Member | discord.User,
+        text: str,
+        generation: int
+    ) -> None:
+
+        if not self._stt_session_valid(generation):
+            return
+
+        try:
+            self.loop.call_soon_threadsafe(
+                self._start_stt_task,
+                user,
+                text,
+                generation
+            )
+        except RuntimeError:
+            sr_logger.debug("Event loop is unavailable for STT callback.")
+        
+    def _start_stt_task(
+        self,
+        user: discord.Member | discord.User,
+        text: str,
+        generation: int
+    ) -> None:
+
+        if not self._stt_session_valid(generation):
+            return
+
+        task = asyncio.create_task(self._voice_rec_callback(user, text, generation))
+
+        self._stt_tasks.add(task)
+        task.add_done_callback(self._on_stt_task_done)
+
+    def _on_stt_task_done(self, task: asyncio.Task) -> None:
+
+        self._stt_tasks.discard(task)
+
+        if task.cancelled():
+            return
+
+        try:
+            task.result()
+        except Exception:
+            sr_logger.exception("STT response task failed.")
+
+    async def _voice_rec_callback (
+            self,
+            user: discord.Member | discord.User, 
+            text: str, generation: int
+            ) -> None:
+
+        if not self._stt_session_valid(generation):
+            return
+
         sr_logger.info (f"🗣 Пользователь {user} ({user.id}) произнес '{text}' ")
+
         self.transcripts.append ({"user":user.display_name, "text": text})
         print(f"🗣 {user.display_name}({user.id}): {text}")
         await self._update_status_message()
 
+        if not self._stt_session_valid(generation):
+            return
+
+        responses = {
+            "привет!": "Привет!",
+            "как твои дела?": "У меня все отлично!",
+            "ты меня слышишь?": "Я тебя слышу, человек."
+        }
+
         normalized_text = text.lower().strip()
-        if normalized_text == "привет!":
-            await self._speak("Привет!")
-        elif normalized_text == "как твои дела?":
-            await self._speak("У меня всё отлично!")
-        elif normalized_text == "ты меня слышишь?":
-            await self._speak("Я тебя слышу, человек.")
-        elif normalized_text == "да!":
-            await self._speak("Ты сказал да.")
-        elif normalized_text == "нет.":
-            await self._speak("Ты сказал нет.")
-        elif normalized_text == "один":
-            await self._speak("Ты сказал один.")
+        response = responses.get(normalized_text)
+
+        if response:
+            await self._speak(response, stt_generation=generation)
 
     def _create_voice_sink (self) -> SpeechRecognitionSink:
-        return SpeechRecognitionSink(process_cb=self._whisper_process_callback, 
-                                                                    default_recognizer='whisper',
-                                                                    phrase_time_limit=5,
-                                                                    text_cb=lambda user, 
-                                                                    text: asyncio.run_coroutine_threadsafe(
-                                                                                        self._voice_rec_callback(user, text), self.loop),
-                                                                    ignore_silence_packets=True)
+
+        generation = self._stt_generation
+
+        return SpeechRecognitionSink(process_cb=lambda recognizer, audio, user:
+                                     self._whisper_process_callback(
+                                         recognizer, audio, generation
+                                    ), 
+                                    default_recognizer='whisper',
+                                    phrase_time_limit=5,
+                                    text_cb=lambda user, text: 
+                                    self._submit_recognized_text(
+                                        user, text, generation
+                                        ),      
+                                    ignore_silence_packets=True)
 
     async def _connect(self, channel: discord.VoiceChannel):
         connect_started = time.monotonic()
@@ -275,6 +441,8 @@ class Voice(commands.Cog):
             time.monotonic() - connect_started
         )
 
+        self._stt_generation += 1
+
         self.voice_sink = self._create_voice_sink()
         self.voice_client.listen(self.voice_sink)
 
@@ -283,7 +451,9 @@ class Voice(commands.Cog):
         logger.info("Voice connection established in channel %s.", channel)
 
     async def _disconnect(self, vc: voice_recv.VoiceRecvClient):
+
         try:
+            self._stt_generation += 1
             vc.stop_listening()
         except Exception:
             logger.exception("Failed to stop listening on voice client.")
@@ -538,6 +708,8 @@ class Voice(commands.Cog):
 
         if after.channel is None:
 
+            self._stt_generation += 1
+            
             if self._reconnecting:
                 self._voice_disconnect_event.set()
 
@@ -557,7 +729,6 @@ class Voice(commands.Cog):
                     )
         logger.debug("VOICE SINK: %r", self.voice_sink)
             
-
     async def cog_load(self):
         await self._init_TTS()
         await self._init_STT()
