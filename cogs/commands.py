@@ -1,9 +1,9 @@
 import discord
 from discord.ext import commands
 import asyncio
-import globals
-from utils import get_joke, load_jokes, load_memory, save_memory, load_help_commands
-from logger import logger
+from core import globals
+from core.utils import get_joke, load_jokes, load_memory, save_memory, load_help_commands
+from core.logger import logger
 from ollama import Client as Ollama
 
 class Commands(commands.Cog):

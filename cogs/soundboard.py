@@ -1,10 +1,10 @@
 from __future__ import annotations
 import discord
 from discord.ext import commands
-from logger import logger
+from core.logger import logger
 from typing import Any
 from math import ceil
-import globals
+from core import globals
 import re
 import json
 import os

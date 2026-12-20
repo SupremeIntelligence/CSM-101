@@ -1,8 +1,8 @@
 import discord
 from discord.ext import commands
-from logger import logger
-import guild_info
-import globals
+from core.logger import logger
+from core import guild_info
+from core import globals
 import random
 from typing import Optional
 import asyncio

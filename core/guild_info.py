@@ -1,9 +1,9 @@
 import discord
 from discord.ext import commands
-import user
+from core import user
 import json
-from logger import logger
-from globals import USER_DATA_FILE
+from core.logger import logger
+from core.globals import USER_DATA_FILE
 
 def check_send_permission(member: discord.member, channel: discord.abc.GuildChannel):
     perms = channel.permissions_for(member)

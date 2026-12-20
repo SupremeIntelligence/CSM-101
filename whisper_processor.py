@@ -1,7 +1,7 @@
 import subprocess
 import sys
 import os
-from globals import WHISPER_MODELS_DIRECTORY
+from core.globals import WHISPER_MODELS_DIRECTORY
 import wave
 
 #Whisper.cpp processor (ANE CoreML, Metal)

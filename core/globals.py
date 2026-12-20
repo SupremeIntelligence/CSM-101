@@ -1,4 +1,4 @@
-from user import User
+from core.user import User
 from typing import Any
 
 users: dict[int, User] = {}

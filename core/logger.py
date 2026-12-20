@@ -1,5 +1,5 @@
 import logging
-from globals import MAIN_LOG_FILE, VOICE_LOG_FILE
+from core.globals import MAIN_LOG_FILE, VOICE_LOG_FILE
 def startLogging(name: str = "default", level = logging.DEBUG, filename: str = "default.log", CLI: bool = False) -> logging.Logger:
 
     logger = logging.getLogger(name)

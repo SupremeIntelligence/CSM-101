@@ -1,11 +1,11 @@
 import discord
 from discord.ext import commands
-from logger import logger
+from core.logger import logger
 import asyncio
 import sys
 import os
-from utils import set_activity
-from globals import DEFAULT_ACTIVITY, MAINTENANCE_ACTIVITY
+from core.utils import set_activity
+from core.globals import DEFAULT_ACTIVITY, MAINTENANCE_ACTIVITY
 class Maintenance(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot

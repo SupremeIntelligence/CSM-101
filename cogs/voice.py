@@ -19,8 +19,8 @@ from enum import Enum, auto
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from logger import logger, sr_logger
-from globals import WHISPER_MODELS_DIRECTORY, TTS_MODEL_DIR, TTS_CONFIG_PATH, TTS_LATENTS_PATH, TEMP_DIR
+from core.logger import logger, sr_logger
+from core.globals import WHISPER_MODELS_DIRECTORY, TTS_MODEL_DIR, TTS_CONFIG_PATH, TTS_LATENTS_PATH, TEMP_DIR
 from tts_processor import TTS_Processor
 
 class Backend(Enum):
@@ -319,7 +319,7 @@ class Voice(commands.Cog):
             )
         except discord.NotFound:
             self.status_message = None
-        except discord.HTTPException as e:
+        except (discord.HTTPException, aiohttp.ClientError) as e:
             logger.warning(f"Failed to update status_message: {e}")
 
     async def _delete_status_message(self):
@@ -613,8 +613,10 @@ class Voice(commands.Cog):
                 return
 
             await self._delete_status_message()
-
-            self.status_message = await interaction.channel.send("### Трассировка реплик:", silent=True)
+            try:
+                self.status_message = await interaction.channel.send("### Трассировка реплик:", silent=True)
+            except (discord.HTTPException, aiohttp.ClientError) as e:
+                logger.warning(f"Failed to create voice status message: {e}")
 
         await interaction.followup.send(f"Подключился к голосовому каналу {channel.name}.", ephemeral=True)
 

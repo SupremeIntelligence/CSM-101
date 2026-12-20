@@ -1,9 +1,9 @@
 import discord
 from discord.ext import commands
-from logger import logger
-import globals
+from core.logger import logger
+from core import globals
 import random
-from utils import set_activity
+from core.utils import set_activity
 class Events(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot

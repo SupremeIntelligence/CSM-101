@@ -1,11 +1,11 @@
 import random
 import discord
 from discord.ext import commands
-from logger import logger
+from core.logger import logger
 import asyncio
-import guild_info
-import globals
-from user import sort_list, get_list, User
+from core import guild_info
+from core import globals
+from core.user import sort_list, get_list, User
 import datetime
 
 def _frmt(text: str, bar: str, width: int = 50, fillchar: str = " ") -> str:

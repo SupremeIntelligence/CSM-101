@@ -2,9 +2,9 @@ import discord
 from discord.ext import commands
 import os
 from dotenv import load_dotenv
-from logger import logger
-import utils
-import globals
+from core.logger import logger
+from core import utils
+from core import globals
 
 intents = discord.Intents.all()
 intents.message_content = True
