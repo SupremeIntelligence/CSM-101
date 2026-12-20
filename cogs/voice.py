@@ -5,7 +5,7 @@ import torch
 import os
 import tempfile
 import platform
-import whisper_processor
+
 import time
 import aiohttp
 import re
@@ -21,7 +21,8 @@ from typing import Any
 
 from core.logger import logger, sr_logger
 from core.globals import OPENAI_WHISPER_DIR, TTS_MODEL_DIR, TTS_CONFIG_PATH, TTS_LATENTS_PATH, TEMP_DIR
-from tts_processor import TTS_Processor
+from voice import whisper_processor
+from voice.tts_processor import TTS_Processor
 
 class Backend(Enum):
     MACOS = auto()
