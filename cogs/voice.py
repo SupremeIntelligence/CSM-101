@@ -23,7 +23,6 @@ from logger import logger, sr_logger
 from globals import WHISPER_MODELS_DIRECTORY, TTS_MODEL_DIR, TTS_CONFIG_PATH, TTS_LATENTS_PATH, TEMP_DIR
 from tts_processor import TTS_Processor
 
-
 class Backend(Enum):
     MACOS = auto()
     CUDA = auto()
@@ -497,17 +496,33 @@ class Voice(commands.Cog):
         self._voice_disconnect_event.clear()
 
         guild = channel.guild
-        old_vc = guild.voice_client or self.voice_client
+
+        registered_vc = guild.voice_client
+        cached_vc = self.voice_client
 
         voice_state = guild.me.voice if guild.me else None
         was_in_channel = bool(voice_state and voice_state.channel)
-
+        
         try:
-            if old_vc:
-                await self._disconnect(old_vc)
+            if registered_vc is not None:
+                await self._disconnect(registered_vc)
 
-            elif was_in_channel:
-                await guild.change_voice_state(channel=None)
+            elif cached_vc is not None and cached_vc.is_connected():
+
+                logger.warning(
+                    "Voice client is connected but not registered. "
+                    "Performing explicit disconnect."
+                )
+                await self._disconnect(cached_vc)
+            else:
+                if cached_vc is not None:
+                    logger.debug(f"Skipping disconnect for stale voice client: {cached_vc}")
+                    self._stt_generation += 1
+                    self.voice_client = None
+                    self.voice_sink = None
+
+                if was_in_channel:
+                    await guild.change_voice_state(channel=None)
 
             if was_in_channel:
                 await self._wait_for_voice_disconnect()
