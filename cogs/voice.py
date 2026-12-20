@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from core.logger import logger, sr_logger
-from core.globals import WHISPER_MODELS_DIRECTORY, TTS_MODEL_DIR, TTS_CONFIG_PATH, TTS_LATENTS_PATH, TEMP_DIR
+from core.globals import OPENAI_WHISPER_DIR, TTS_MODEL_DIR, TTS_CONFIG_PATH, TTS_LATENTS_PATH, TEMP_DIR
 from tts_processor import TTS_Processor
 
 class Backend(Enum):
@@ -67,7 +67,7 @@ class Voice(commands.Cog):
 
     async def _init_STT(self):
         def _initialize_STT(device: str = "cpu"):
-            return whisper.load_model("base", device=device, download_root=WHISPER_MODELS_DIRECTORY)
+            return whisper.load_model("base", device=device, download_root=OPENAI_WHISPER_DIR)
         
         if self.device == Backend.MACOS:
             self.STT = None

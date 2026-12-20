@@ -1,9 +1,26 @@
+import os
 from core.user import User
 from typing import Any
 from pathlib import Path
+from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
+
+load_dotenv(PROJECT_ROOT / "config.env")
+
+models_path = os.getenv("CSM_MODELS_DIR")
+
+MODELS_DIR = (
+    Path(models_path).expanduser()
+    if models_path
+    else PROJECT_ROOT / "models"
+)
+
+if not MODELS_DIR.is_absolute():
+    MODELS_DIR = PROJECT_ROOT / MODELS_DIR
+
+MODELS_DIR = MODELS_DIR.resolve()
 
 users: dict[int, User] = {}
 jokes: list[str]
@@ -19,8 +36,6 @@ JOKES_DATA_FILE = str(DATA_DIR / "jokes.txt")
 
 SOUNDBOARD_DIR = str(DATA_DIR / "sounds")
 
-TTS_LATENTS_PATH = str(DATA_DIR / "voices" / "revenant_latents.pt")
-
 ENV_FILE_PATH = str(PROJECT_ROOT / "config.env")
 
 MAIN_LOG_FILE = str(PROJECT_ROOT / "logs" / "logs.log")
@@ -28,9 +43,11 @@ VOICE_LOG_FILE = str(PROJECT_ROOT / "logs" / "speechrecognition.log")
 
 TEMP_DIR = str(PROJECT_ROOT / "temp")
 
-WHISPER_MODELS_DIRECTORY = "/Users/supremeintelligence/IT/Whisper Models"
-TTS_CONFIG_PATH = "/Users/supremeintelligence/IT/TTS/tts/tts_models--multilingual--multi-dataset--xtts_v2/config.json"
-TTS_MODEL_DIR = "/Users/supremeintelligence/IT/TTS/tts/tts_models--multilingual--multi-dataset--xtts_v2"
+WHISPER_CPP_DIR = str(MODELS_DIR / "whisper.cpp")
+OPENAI_WHISPER_DIR = str(MODELS_DIR / "openai_whisper")
+TTS_MODEL_DIR = str(MODELS_DIR / "xtts_v2")
+TTS_CONFIG_PATH = str(MODELS_DIR / "xtts_v2" / "config.json")
+TTS_LATENTS_PATH = str(DATA_DIR / "voices" / "revenant_latents.pt")
 
 LAMP_CHANNEL_ID = 695673593618497678
 ANNOUNCEMENT_CHANNEL_ID = 728153179644100619

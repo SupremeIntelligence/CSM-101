@@ -10,6 +10,9 @@
 /data/sounds/*
 !/data/sounds/.gitkeep
 
+# AI Models
+/models/
+
 # Logs
 /logs/*
 !/logs/.gitkeep

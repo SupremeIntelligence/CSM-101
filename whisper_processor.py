@@ -1,7 +1,7 @@
 import subprocess
 import sys
 import os
-from core.globals import WHISPER_MODELS_DIRECTORY
+from core.globals import WHISPER_CPP_DIR
 import wave
 
 #Whisper.cpp processor (ANE CoreML, Metal)
@@ -40,7 +40,7 @@ def process_audio(wav_file, model_name="base.en"):
     :raises: Exception if an error occurs during processing
     """
 
-    model = rf"{WHISPER_MODELS_DIRECTORY}/whisper.cpp/models/ggml-{model_name}.bin"
+    model = rf"{WHISPER_CPP_DIR}/models/ggml-{model_name}.bin"
     # Check if the file exists
     if not os.path.exists(model):
         raise FileNotFoundError(f"Model file not found: {model} \n\nDownload a model with this command:\n\n> bash ./models/download-ggml-model.sh {model_name}\n\n")
@@ -48,7 +48,7 @@ def process_audio(wav_file, model_name="base.en"):
     if not os.path.exists(wav_file):
         raise FileNotFoundError(f"WAV file not found: {wav_file}")
     lang = "ru"
-    full_command = rf'"{WHISPER_MODELS_DIRECTORY}/whisper.cpp/build/bin/whisper-cli" \
+    full_command = rf'"{WHISPER_CPP_DIR}/build/bin/whisper-cli" \
 -m "{model}" \
 -f "{wav_file}" \
 -l {lang} \
