@@ -180,7 +180,7 @@ class Voice(commands.Cog):
                 backend = f"{self.device.name.lower()}"
                 model_name = "OpenAI Whisper"
 
-            sr_logger.info(f"Processed audio data: size={len(raw_data)/1024:.2f} KB, duration≈{duration_seconds:.2f}s, elapsed={elapsed}s, backend={backend}, model={model_name}")
+            sr_logger.info(f"Processed audio data: size={len(raw_data)/1024:.2f} KB, duration≈{duration_seconds:.2f}s, elapsed={elapsed:.2f}s, backend={backend}, model={model_name}")
         return result
             #print(result["segments"])   
 
@@ -777,6 +777,17 @@ class Voice(commands.Cog):
 
                 await self._delete_status_message()
         finally:
+
+            if self.tts_lock.locked():
+                logger.info("Waiting for active TTS operation to finish.")
+
+            wait_started = time.monotonic()
+
+            async with self.tts_lock:
+                logger.debug(
+                    "TTS operations finished. Waited %.2fs.",
+                    time.monotonic() - wait_started
+                )
 
             self.voice_client = None
             self.voice_sink = None

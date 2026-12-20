@@ -165,7 +165,7 @@ class TTS_Processor:
         #сохранение в wav файл
         torchaudio.save(file_path, torch.tensor(wavs).unsqueeze(0), 24000)
         total_time = time.time() - start_time
-        self.logger.debug (f"Синтез завершен. Фраза: {sens}. Время генерации: {total_time}ms")
+        self.logger.debug (f"Синтез завершен. Фраза: {sens}. Время генерации: {total_time:.2f}s")
         return out
     
 '''
