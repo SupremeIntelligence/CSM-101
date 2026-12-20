@@ -1,7 +1,6 @@
 import discord
 from discord.ext import commands
 import os
-from dotenv import load_dotenv
 from core.logger import logger
 from core import utils
 from core import globals
@@ -61,7 +60,6 @@ async def on_ready():
     for guild in bot.guilds:
         logger.info(f"Бот {bot.user} работает на сервере: {guild.name} (ID: {guild.id})")
 
-load_dotenv(globals.ENV_FILE_PATH)
 TOKEN = os.getenv("DISCORD_TOKEN")
 
 bot.run(TOKEN) 
