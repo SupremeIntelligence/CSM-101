@@ -1,5 +1,9 @@
 from core.user import User
 from typing import Any
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_ROOT / "data"
 
 users: dict[int, User] = {}
 jokes: list[str]
@@ -7,18 +11,26 @@ sounds: list[dict[str, Any]] = []
 memory: list[dict[str, str]] = []
 help_commands: list[dict[str, str]] = []
 
-USER_DATA_FILE = "/Users/supremeintelligence/IT/CSM-101/brain/users.json"
-SOUND_DATA_FILE = "/Users/supremeintelligence/IT/CSM-101/brain/sounds.json"
-MEMORY_FILE = "/Users/supremeintelligence/IT/CSM-101/brain/memory.json"
-HELP_COMMANDS_FILE = "/Users/supremeintelligence/IT/CSM-101/brain/help_commands.json"
+USER_DATA_FILE = str(DATA_DIR / "users.json")
+SOUND_DATA_FILE = str(DATA_DIR / "sounds.json")
+MEMORY_FILE = str(DATA_DIR / "memory.json")
+HELP_COMMANDS_FILE = str(DATA_DIR / "help_commands.json")
+JOKES_DATA_FILE = str(DATA_DIR / "jokes.txt")
+
+SOUNDBOARD_DIR = str(DATA_DIR / "sounds")
+
+TTS_LATENTS_PATH = str(DATA_DIR / "voices" / "revenant_latents.pt")
+
+ENV_FILE_PATH = str(PROJECT_ROOT / "config.env")
+
+MAIN_LOG_FILE = str(PROJECT_ROOT / "logs" / "logs.log")
+VOICE_LOG_FILE = str(PROJECT_ROOT / "logs" / "speechrecognition.log")
+
+TEMP_DIR = str(PROJECT_ROOT / "temp")
 
 WHISPER_MODELS_DIRECTORY = "/Users/supremeintelligence/IT/Whisper Models"
 TTS_CONFIG_PATH = "/Users/supremeintelligence/IT/TTS/tts/tts_models--multilingual--multi-dataset--xtts_v2/config.json"
 TTS_MODEL_DIR = "/Users/supremeintelligence/IT/TTS/tts/tts_models--multilingual--multi-dataset--xtts_v2"
-TTS_LATENTS_PATH = "/Users/supremeintelligence/IT/CSM-101/revenant_latents.pt"
-ENV_FILE_PATH = "/Users/supremeintelligence/IT/CSM-101/config.env"
-SOUNDBOARD_DIR = "/Users/supremeintelligence/IT/CSM-101/brain/sounds"
-TEMP_DIR = "/Users/supremeintelligence/IT/CSM-101/temp"
 
 LAMP_CHANNEL_ID = 695673593618497678
 ANNOUNCEMENT_CHANNEL_ID = 728153179644100619
@@ -28,10 +40,6 @@ SYS_CHANNEL_ID = 1002897000573960202 #основной-аналотдел
 SERVER_ID = 551094222825193503
 
 SOUNDBOARD_BUTTONS_PER_PAGE: int = 20
-
-JOKES_DATA_FILE = "/Users/supremeintelligence/IT/CSM-101/brain/jokes.txt"
-MAIN_LOG_FILE = "/Users/supremeintelligence/IT/CSM-101/logs/logs.log"
-VOICE_LOG_FILE = "/Users/supremeintelligence/IT/CSM-101/logs/speechrecognition.log"
 
 COG_MODULES = ["commands", 
                "events", 
