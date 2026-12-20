@@ -1,14 +1,33 @@
+# Runtime data
+/data/*
+!/data/.gitkeep
+!/data/voices/
+!/data/sounds/
+
+/data/voices/*
+!/data/voices/.gitkeep
+
+/data/sounds/*
+!/data/sounds/.gitkeep
+
+# Logs
+/logs/*
+!/logs/.gitkeep
+
+# Temporary files
+/temp/*
+!/temp/.gitkeep
+
+# Environment and model files
 *.env
-*.wav
 *.pt
+*.wav
 
-
-/data/
-/logs/
-/temp/
-
+# Python
 __pycache__/
+*.pyc
 
+# System
+.DS_Store
 start.bat
 start.bat.lnk
-.DS_Store
