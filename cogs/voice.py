@@ -22,7 +22,7 @@ from typing import Any
 from core.logger import logger, sr_logger
 from core.globals import OPENAI_WHISPER_DIR, TTS_MODEL_DIR, TTS_CONFIG_PATH, TTS_LATENTS_PATH, TEMP_DIR
 from voice import whisper_processor
-from voice.tts_processor import TTS_Processor
+from voice.tts_processor import TTS_Processor, get_tts_device
 
 class Backend(Enum):
     MACOS = auto()
@@ -85,11 +85,16 @@ class Voice(commands.Cog):
             )
 
     async def _init_TTS(self):
+
+        device = get_tts_device()
+
+        sr_logger.info(f"TTS устройство: {device}")
+
         def _initialize_TTS():
             return TTS_Processor(
                 config_path=TTS_CONFIG_PATH,
                 model_dir=TTS_MODEL_DIR,
-                device="mps",
+                device=device,
                 language="ru",
                 latents_file_path=TTS_LATENTS_PATH,
                 logger=sr_logger

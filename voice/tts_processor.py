@@ -22,6 +22,15 @@ def is_device_available(device: str) -> bool:
     else:
         return False
 
+def get_tts_device() -> str:
+    if is_device_available("cuda"):
+        return "cuda"
+
+    if is_device_available("mps"):
+        return "mps"
+
+    return "cpu"
+
 class TTS_Processor:
     def __init__(self,
                 config_path: str,
@@ -30,8 +39,9 @@ class TTS_Processor:
                 language: str = "ru", 
                 latents_file_path: str = None,
                 speaker_wav: str = None,
-                logger: logging.Logger = None):
-        start_time = time.time()
+                logger: logging.Logger = None
+                ):
+        
         self.logger = logger or logging.getLogger(__name__)
         try: 
             self.config = XttsConfig()
@@ -42,8 +52,8 @@ class TTS_Processor:
                             use_deepspeed=False
                             )
             if not is_device_available (device):
-                device= "cpu"
-                logger.warning (f"Устройство {device} не поддерживается. ")
+                self.logger.warning (f"Устройство {device} не поддерживается. ")
+                device = "cpu"
 
             self.model = self.model.to(device)
             self.logger.info ("TTS модель успешно загружена.")
