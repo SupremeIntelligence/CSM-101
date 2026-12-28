@@ -1,7 +1,10 @@
 import discord
-from discord.ext import commands
 import os
+
+from discord.ext import commands
+
 from core.logger import logger
+from core.services.users import sync_stats
 from core import utils
 from core import globals
 
@@ -49,7 +52,7 @@ embed.add_field(
 
 @bot.event
 async def on_ready():
-    utils.sync_stats(bot)
+    sync_stats(bot)
     await utils.load_cogs(bot)
     await bot.tree.sync()
     await utils.set_activity(bot, activity_text=globals.LISTEN_ACTIVITY, activity_type=discord.ActivityType.listening)

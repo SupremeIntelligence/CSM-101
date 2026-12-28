@@ -1,12 +1,13 @@
 import discord
-from discord.ext import commands
-from core.logger import logger
-from core import guild_info
-from core import globals
 import random
-from typing import Optional
 import asyncio
 import json
+
+from typing import Optional
+from discord.ext import commands
+
+from core.logger import logger
+from core import globals
 
 async def send_announcement(bot: commands.Bot,
                             announcement_channel_id: int,
@@ -55,13 +56,6 @@ async def load_cogs(bot:commands.Bot) -> None:
         logger.info("Все командные модули перезагружены") 
     else:
         logger.info("Все командные модули загружены") 
-    
-
-def sync_stats (bot: commands.Bot) -> None:
-    globals.users = guild_info.load_users(filename=globals.USER_DATA_FILE)
-    logger.info("Данные users.json загружены")
-    guild_info.sync_users(bot, globals.SERVER_ID, globals.LAMP_CHANNEL_ID, globals.users)
-    logger.info("Данные users.json синхронизированы с данными Discord")
 
 def load_jokes(filename = globals.JOKES_DATA_FILE)  -> list[str]:
     try:

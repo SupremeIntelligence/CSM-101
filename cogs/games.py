@@ -3,7 +3,7 @@ import discord
 from discord.ext import commands
 from core.logger import logger
 import asyncio
-from core import guild_info
+from core.cache.users import save_users
 from core import globals
 from core.user import sort_list, get_list, User
 import datetime
@@ -41,7 +41,7 @@ class Games(commands.Cog):
         winner_id = random.choice(list(users.keys()))
         winner = globals.users[winner_id]
         winner.wins+=1
-        guild_info.save_users(users)
+        save_users(users)
         return winner
     
     @games.command(name="pidor", description="Определяет главного пидора сервера")
